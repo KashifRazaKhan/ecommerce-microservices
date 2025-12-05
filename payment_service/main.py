@@ -1,0 +1,65 @@
+from fastapi import FastAPI, HTTPException, Depends
+import httpx
+from sqlmodel import SQLModel, create_engine, Session
+from typing import Annotated
+from .models import Payment
+
+
+app = FastAPI()
+
+sqlite_file_name = "db.sqlite3"
+sqlite_url = f"sqlite:///{sqlite_file_name}"
+
+connect_args = {"check_same_thread": False}
+engine = create_engine(sqlite_url, connect_args=connect_args)
+
+
+def create_db_and_tables():
+    SQLModel.metadata.create_all(engine)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+
+
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+@app.on_event("startup")
+def on_startup():
+    create_db_and_tables()
+
+
+
+@app.post("/pay")
+async def process_payment(payment: Payment, session: SessionDep):
+    async with httpx.AsyncClient() as client:
+        user_response = await client.get(f"http://127.0.0.1:8001/users/{payment.user_id}")
+        if user_response.status_code != 200:
+            raise HTTPException(status_code=400, detail="Invalid User")
+
+        products = []
+        for product_id in payment.product_ids:
+            product_response = await client.get(f"http://127.0.0.1:8000/products/{product_id}")
+            if product_response.status_code != 200:
+                raise HTTPException(status_code=400, detail=f"Invalid Product: {product_id}")
+            products.append(product_response.json())
+
+        try:
+            total = float(sum(float(p["price"]) for p in products))
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(status_code=500, detail="Product data missing valid 'price'")
+
+    payment.total = total
+    payment.status = "paid"
+    session.add(payment)
+    session.commit()
+    session.refresh(payment)
+
+    return {
+        "status": "success",
+        "message": f"Charged {total} to user {payment.user_id} for products {payment.product_ids}",
+        "amount_deducted": total,
+        "payment_id": payment.id,
+    }
