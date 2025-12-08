@@ -11,6 +11,8 @@ from .models import User
 
 app = FastAPI()
 
+# CORS
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins= ["*"],
@@ -130,8 +132,3 @@ def login(
 @app.get("/profile/")
 def profile(current_user: Annotated[User, Depends(get_current_user)]):
     return current_user
-
-@app.get("/users/{user_id}")
-def get_users(user_id: int, session: SessionDep):
-    users = session.get(User, user_id)
-    return users

@@ -3,9 +3,14 @@ import httpx
 from sqlmodel import SQLModel, create_engine, Session
 from typing import Annotated
 from .models import Payment
+from fastapi.security import OAuth2PasswordBearer
+from jose import jwt, JWTError
 
 
 app = FastAPI()
+
+SECRET_KEY = "my_secret_key"
+ALGORITHM = "HS256"
 
 sqlite_file_name = "db.sqlite3"
 sqlite_url = f"sqlite:///{sqlite_file_name}"
@@ -31,14 +36,12 @@ def on_startup():
     create_db_and_tables()
 
 
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="http://127.0.0.1:8001/login/")
+
 
 @app.post("/pay")
-async def process_payment(payment: Payment, session: SessionDep):
+async def process_payment(payment: Payment, session: SessionDep, token: Annotated[str, Depends(oauth2_scheme)]):
     async with httpx.AsyncClient() as client:
-        user_response = await client.get(f"http://127.0.0.1:8001/users/{payment.user_id}")
-        if user_response.status_code != 200:
-            raise HTTPException(status_code=400, detail="Invalid User")
-
         products = []
         for product_id in payment.product_ids:
             product_response = await client.get(f"http://127.0.0.1:8000/products/{product_id}")
@@ -51,6 +54,10 @@ async def process_payment(payment: Payment, session: SessionDep):
         except (KeyError, TypeError, ValueError):
             raise HTTPException(status_code=500, detail="Product data missing valid 'price'")
 
+    user = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    user_id = user["sub"]
+
+    payment.user_id = user_id
     payment.total = total
     payment.status = "paid"
     session.add(payment)
